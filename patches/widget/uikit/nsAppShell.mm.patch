@@ -371,7 +371,63 @@ index 3883f1ade00b..2edfdee75109 100644
    nsCOMPtr<nsIObserverService> obsServ =
        mozilla::services::GetObserverService();
    if (obsServ) {
-@@ -280,8 +560,26 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
+@@ -276,12 +556,86 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
++// An embedding application may already have its own UIApplicationDelegate.
++// Let its main function enter UIKit once, using our existing CFRunLoopSource.
++@protocol GeckoViewApplicationHost <NSObject>
++- (void)runGeckoHostApplication;
++@end
++
++static void RunHostedApplication(id<GeckoViewApplicationHost> aHost) {
++  AppShellDelegate* delegate = [[AppShellDelegate alloc] init];
++  NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
++  NSMutableArray* observers = [[NSMutableArray alloc] init];
++  auto observe = ^(NSNotificationName name, void (^callback)(NSNotification*)) {
++    [observers addObject:[center addObserverForName:name
++                                             object:nil
++                                              queue:nil
++                                         usingBlock:callback]];
++  };
++  observe(UIApplicationDidFinishLaunchingNotification, ^(NSNotification* n) {
++    [delegate application:n.object didFinishLaunchingWithOptions:n.userInfo];
++  });
++  observe(UIApplicationDidBecomeActiveNotification, ^(NSNotification* n) {
++    [delegate applicationDidBecomeActive:n.object];
++  });
++  observe(UIApplicationWillResignActiveNotification, ^(NSNotification* n) {
++    [delegate applicationWillResignActive:n.object];
++  });
++  observe(UIApplicationDidEnterBackgroundNotification, ^(NSNotification* n) {
++    [delegate applicationDidEnterBackground:n.object];
++  });
++  observe(UIApplicationWillEnterForegroundNotification, ^(NSNotification* n) {
++    [delegate applicationWillEnterForeground:n.object];
++  });
++  observe(UIApplicationSignificantTimeChangeNotification, ^(NSNotification* n) {
++    [delegate applicationSignificantTimeChange:n.object];
++  });
++  observe(UIApplicationProtectedDataWillBecomeUnavailable, ^(NSNotification* n) {
++    [delegate applicationProtectedDataWillBecomeUnavailable:n.object];
++  });
++  observe(UIApplicationProtectedDataDidBecomeAvailable, ^(NSNotification* n) {
++    [delegate applicationProtectedDataDidBecomeAvailable:n.object];
++  });
++  observe(UIApplicationWillTerminateNotification, ^(NSNotification* n) {
++    [delegate applicationWillTerminate:n.object];
++  });
++
++  [aHost runGeckoHostApplication];
++  for (id observer in observers) {
++    [center removeObserver:observer];
++  }
++  [observers release];
++  [delegate release];
++}
++
+ // Run
+ //
+ // public
+ NS_IMETHODIMP
  nsAppShell::Run(void) {
    ALOG("nsAppShell::Run");
  
@@ -395,11 +451,15 @@ index 3883f1ade00b..2edfdee75109 100644
 +  const bool isExtensionChildProcess =
 +      !XRE_IsParentProcess() && GetCurrentProcessExtension();
 +
-+  if (mUsingNativeEventLoop && !isExtensionChildProcess) {
++  id runtime = XRE_IsParentProcess() ? GetSwiftRuntime() : nil;
++  if (mUsingNativeEventLoop &&
++      [runtime respondsToSelector:@selector(runGeckoHostApplication)]) {
++    RunHostedApplication(runtime);
++  } else if (mUsingNativeEventLoop && !isExtensionChildProcess) {
      char argv[1][4] = {"app"};
      UIApplicationMain(1, (char**)argv, nil, @"AppShellDelegate");
      // UIApplicationMain doesn't exit. :-(
-@@ -289,6 +587,11 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
+@@ -289,6 +643,11 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
      rv = nsBaseAppShell::Run();
    }
  
@@ -411,7 +471,7 @@ index 3883f1ade00b..2edfdee75109 100644
    return rv;
  }
  
-@@ -298,7 +601,10 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
+@@ -298,7 +657,10 @@ - (void)applicationDidReceiveMemoryWarning:(UIApplication*)application {
  
    mTerminated = true;
  
@@ -423,7 +483,7 @@ index 3883f1ade00b..2edfdee75109 100644
      // Dispatch a native event to the main queue to terminate. XPCOM doesn't
      // like being shut down from within an XPCOM runnable, so we cannot use
      // `NS_DispatchToMainThread` here.
-@@ -318,6 +624,11 @@ static void ApplicationWillTerminate(bool aCallExit) {
+@@ -318,6 +680,11 @@ static void ApplicationWillTerminate(bool aCallExit) {
      return;
    }
  
@@ -435,7 +495,7 @@ index 3883f1ade00b..2edfdee75109 100644
    // Perform the steps which would normally happen after nsAppShell::Run, such
    // as `~ScopedXPCOMStartup`, as UIApplicationMain will never shutdown.
    if (nsCOMPtr<nsIAppStartup> appStartup = components::AppStartup::Service()) {
-@@ -330,12 +641,18 @@ static void ApplicationWillTerminate(bool aCallExit) {
+@@ -330,12 +697,18 @@ static void ApplicationWillTerminate(bool aCallExit) {
  
    gDirServiceProvider->DoShutdown();
  

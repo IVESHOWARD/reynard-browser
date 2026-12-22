@@ -1,0 +1,40 @@
+name: Standard Gecko for account-manager
+on:
+  workflow_call:
+    inputs:
+      revision:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    if: github.repository == 'IVESHOWARD/multi-agent-account-manager'
+    uses: ./.github/workflows/build-gecko.yml
+    with:
+      checkout_ref: ${{ inputs.revision }}
+      variant: standard
+      maam: true
+
+  resume:
+    needs: engine
+    if: needs.engine.outputs.checkpoint != ''
+    uses: ./.github/workflows/build-gecko.yml
+    with:
+      checkout_ref: ${{ inputs.revision }}
+      variant: standard
+      maam: true
+      checkpoint: ${{ needs.engine.outputs.checkpoint }}
+
+  finish:
+    needs: resume
+    if: needs.resume.outputs.checkpoint != ''
+    uses: ./.github/workflows/build-gecko.yml
+    with:
+      checkout_ref: ${{ inputs.revision }}
+      variant: standard
+      maam: true
+      checkpoint: ${{ needs.resume.outputs.checkpoint }}
+      final: true

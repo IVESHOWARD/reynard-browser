@@ -1,9 +1,7 @@
 name: Build Release
 
 on:
-  push:
-    tags:
-      - '*'
+  # This fork supplies an SDK. Browser releases must be explicitly requested.
   workflow_dispatch:
     inputs:
       tag:
@@ -39,10 +37,10 @@ jobs:
     needs: resolve-tag
     if: >-
       ${{ !cancelled() && github.repository == 'IVESHOWARD/reynard-browser' &&
-        (github.event_name == 'push' || needs.resolve-tag.result == 'success') }}
+        needs.resolve-tag.result == 'success' }}
     uses: ./.github/workflows/build.yml
     with:
-      checkout_ref: ${{ github.event_name == 'push' && github.sha || needs.resolve-tag.outputs.commit }}
+      checkout_ref: ${{ needs.resolve-tag.outputs.commit }}
 
   release:
     name: Prepare draft release
@@ -62,7 +60,7 @@ jobs:
       - name: Attach packages to draft release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          tag_name: ${{ inputs.tag }}
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
           draft: true
           fail_on_unmatched_files: true

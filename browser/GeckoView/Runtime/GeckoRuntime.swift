@@ -91,6 +91,34 @@ class GeckoRuntimeImpl: NSObject, SwiftGeckoViewRuntime {
     }
 }
 
+// Only this runtime implements GeckoViewApplicationHost (nsAppShell.mm).
+// Normal Reynard and the helper still let Gecko own their event loops.
+private final class HostedGeckoRuntime: GeckoRuntimeImpl {
+    let startApplication: @convention(c) () -> Void
+
+    init(_ startApplication: @escaping @convention(c) () -> Void) {
+        self.startApplication = startApplication
+        super.init()
+    }
+
+    @objc func runGeckoHostApplication() {
+        startApplication()
+    }
+}
+
+/// Called by the host's main.mm before UIKit has been started. XRE_main
+/// retains the runtime and calls back synchronously on the main thread once
+/// its native CFRunLoop source is installed. Preserve any XRE startup error.
+@MainActor
+@_cdecl("GeckoViewRunHost")
+public func GeckoViewRunHost(
+    _ argc: Int32,
+    _ argv: UnsafeMutablePointer<UnsafeMutablePointer<Int8>?>,
+    _ startApplication: @escaping @convention(c) () -> Void
+) -> Int32 {
+    return MainProcessInit(argc, argv, HostedGeckoRuntime(startApplication))
+}
+
 public class GeckoRuntime {
     static let runtime = GeckoRuntimeImpl()
     public static let orientationController = GeckoScreenOrientationController()
