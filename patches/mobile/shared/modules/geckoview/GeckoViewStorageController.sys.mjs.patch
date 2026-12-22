@@ -11,6 +11,11 @@ index 2d11ab39b4bf..81dd3757fe69 100644
          break;
        }
        case "GeckoView:ClearSessionContextData": {
+@@ -105,3 +105,3 @@ export const GeckoViewStorageController = {
+-        this.clearSessionContextData(aData.contextId);
++        this.clearSessionContextData(aData.contextId, aCallback);
+         break;
+       }
 @@ -199,11 +199,100 @@ export const GeckoViewStorageController = {
          );
          break;
@@ -138,3 +143,49 @@ index 2d11ab39b4bf..81dd3757fe69 100644
        Services.clearData.deleteData(flags, resolve);
      }).then(() => {
        aCallback.onSuccess();
+@@ -262,10 +361,35 @@ export const GeckoViewStorageController = {
+-  clearSessionContextData(aContextId) {
+-    const pattern = { geckoViewSessionContextId: aContextId };
+-    debug`clearSessionContextData ${pattern}`;
+-    Services.clearData.deleteDataFromOriginAttributesPattern(pattern);
+-    // Call QMS explicitly to work around bug 1537882.
+-    Services.qms.clearStoragesForOriginAttributesPattern(
+-      JSON.stringify(pattern)
+-    );
+-  },
++  async clearSessionContextData(aContextId, aCallback) {
++    const pattern = { geckoViewSessionContextId: aContextId };
++    debug`clearSessionContextData ${pattern}`;
++    try {
++      await new Promise((resolve, reject) => {
++        Services.clearData.deleteDataFromOriginAttributesPattern(pattern, {
++          onDataDeleted: resultFlags => {
++            if (resultFlags === 0) {
++              resolve();
++            } else {
++              reject(new Error(`ClearData failed with flags ${resultFlags}`));
++            }
++          },
++        });
++      });
++
++      // Call QMS explicitly to work around bug 1537882.
++      await new Promise((resolve, reject) => {
++        const request = Services.qms.clearStoragesForOriginAttributesPattern(
++          JSON.stringify(pattern)
++        );
++        request.callback = () => {
++          if (request.resultCode === Cr.NS_OK) {
++            resolve();
++          } else {
++            reject(new Error("Clearing quota storage failed"));
++          }
++        };
++      });
++      aCallback?.onSuccess();
++    } catch (ex) {
++      aCallback?.onError(String(ex));
++    }
++  },
+ };
+ };

@@ -41,7 +41,12 @@ public class GeckoSession {
     
     public let isAddonPopup: Bool
     public let isPrivateMode: Bool
+    public let sessionContextId: String?
     public private(set) var settings: GeckoSessionSettings
+    /// Invoked synchronously after the native Gecko window has opened.
+    /// Embedders use this to attach the session's engine view before returning
+    /// from a GeckoView new-session delegate callback.
+    public var onDidOpen: (() -> Void)?
     
     let dispatcher: GeckoEventDispatcherWrapper = GeckoEventDispatcherWrapper()
     lazy var addonSessionListener = AddonSessionListener(session: self)
@@ -176,11 +181,13 @@ public class GeckoSession {
     public init(
         settings: GeckoSessionSettings = .default,
         isPrivateMode: Bool = false,
-        isAddonPopup: Bool = false
+        isAddonPopup: Bool = false,
+        sessionContextId: String? = nil
     ) {
         self.settings = settings
         self.isPrivateMode = isPrivateMode
         self.isAddonPopup = isAddonPopup
+        self.sessionContextId = sessionContextId
         
         for sessionHandler in sessionHandlers {
             for type in sessionHandler.events {
@@ -218,7 +225,7 @@ public class GeckoSession {
             "allowJavascript": true,
             "fullAccessibilityTree": false,
             "isExtensionPopup": isAddonPopup,
-            "sessionContextId": nil,
+            "sessionContextId": sessionContextId,
             "unsafeSessionContextId": nil,
         ]
         
@@ -240,6 +247,7 @@ public class GeckoSession {
             ],
             isPrivateMode
         )
+        onDidOpen?()
     }
     
     public func isOpen() -> Bool { window != nil }
@@ -311,6 +319,34 @@ public class GeckoSession {
             message: [
                 "flags": flags
             ])
+    }
+
+    /// Evaluate JavaScript in the current top-level document.
+    ///
+    /// The public GeckoView wrapper previously exposed navigation but not the
+    /// content-script bridge needed by embedded account pages. Keeping this
+    /// operation on GeckoSession makes the bridge usable by clients without
+    /// reaching into the private dispatcher implementation.
+    @MainActor
+    public func evaluateJavaScript(_ script: String) async throws -> Any? {
+        guard !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return try await dispatcher.query(
+            type: "GeckoView:EvaluateJS",
+            message: [
+                "script": script,
+                "sandbox": false,
+            ]
+        )
+    }
+
+    /// Inject a script into a document. Gecko executes this through the same
+    /// content process bridge as evaluateJavaScript; callers choose whether to
+    /// invoke it at document start or after navigation commits.
+    @MainActor
+    public func injectJavaScript(_ script: String) async throws {
+        _ = try await evaluateJavaScript(script)
     }
     
     public func stop() {

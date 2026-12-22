@@ -40,7 +40,7 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
    orientation() {
      const currentOrientationType = this.contentWindow?.screen.orientation.type;
      if (!currentOrientationType) {
-@@ -84,6 +115,12 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
+@@ -84,6 +115,14 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
      const { name } = message;
      debug`receiveMessage: ${name}`;
  
@@ -48,12 +48,14 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
 +    switch (name) {
 +      case "GetFocusedInputMetrics":
 +        return this.getFocusedInputMetrics();
++      case "EvaluateJS":
++        return this.evaluateJavaScript(message.data);
 +    }
 +
      switch (name) {
        case "GeckoView:DOMFullscreenEntered": {
          const windowUtils = this.contentWindow?.windowUtils;
-@@ -199,6 +236,82 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
+@@ -199,6 +239,93 @@ export class GeckoViewContentChild extends GeckoViewActorChild {
      return false;
    }
  
@@ -131,6 +133,17 @@ index 9ca6e15bed3e..7fbd777e2d62 100644
 +    }
 +
 +    return metrics;
++  }
++
++  async evaluateJavaScript(data) {
++    const { contentWindow } = this;
++    if (!contentWindow || typeof data?.script !== "string") {
++      throw new Error("Missing content window or JavaScript source");
++    }
++
++    // Evaluate in the page's own global, not the privileged actor global.
++    // Await promise results so GeckoView's request callback receives a value.
++    return await contentWindow.eval(data.script);
 +  }
 +
    // eslint-disable-next-line complexity

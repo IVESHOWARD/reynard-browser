@@ -34,6 +34,20 @@ public enum GeckoStorageController {
             ]
         )
     }
+
+    /// Clear the persistent data for one Gecko session context.
+    ///
+    /// Call this only after closing every session that uses the context. The
+    /// patched Firefox storage controller acknowledges both ClearDataService
+    /// and QuotaManager completion through the normal dispatcher query path.
+    @MainActor
+    public static func clearData(forSessionContextId contextId: String) async throws {
+        guard !contextId.isEmpty else { return }
+        _ = try await GeckoEventDispatcherWrapper.runtimeInstance.query(
+            type: "GeckoView:ClearSessionContextData",
+            message: ["contextId": contextId]
+        )
+    }
     
     public static func clearHistory(since startDate: Date?) async throws {
         if let startDate {
