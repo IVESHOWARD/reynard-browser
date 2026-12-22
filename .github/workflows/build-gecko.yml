@@ -31,7 +31,9 @@ permissions:
 jobs:
   gecko:
     name: Compile Gecko
-    runs-on: ${{ inputs.maam && 'macos-26' || 'xcode-27' }}
+    # The public ARM64 pool was exhausted; Intel macOS can cross-compile
+    # aarch64-apple-ios and has the same Xcode 26.6 toolchain.
+    runs-on: ${{ inputs.maam && 'macos-26-intel' || 'xcode-27' }}
     timeout-minutes: 360
     defaults:
       run:
