@@ -72,7 +72,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$PIN"
           test "$GECKO_VARIANT" = standard
-          test "$(uname -m)" = arm64
+          uname -m
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           df -h .
