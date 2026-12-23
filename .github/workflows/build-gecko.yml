@@ -77,7 +77,27 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           df -h .
 
+      - name: Fetch and verify pinned Firefox release
+        if: inputs.maam
+        run: bash .github/workflows/scripts/fetch-maam-firefox.sh
+
+      - name: Select prebuilt Python for account-manager
+        if: inputs.maam
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Verify account-manager build tools
+        if: inputs.maam
+        run: |
+          python3 --version
+          if ! command -v zstd >/dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install zstd
+          fi
+          zstd --version
+
       - name: Install build tools
+        if: ${{ !inputs.maam }}
         run: |
           brew install python@3.14 zstd
           echo "$(brew --prefix python@3.14)/libexec/bin" >> "$GITHUB_PATH"
@@ -105,6 +125,7 @@ jobs:
           version: v0.21.0
 
       - name: Check out Gecko release
+        if: ${{ !inputs.maam }}
         run: |
           ./tools/development/update-gecko.sh
           test "$(git rev-parse HEAD:engine/firefox)" = "$(git -C engine/firefox rev-parse HEAD)"
