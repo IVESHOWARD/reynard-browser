@@ -54,6 +54,16 @@ def build(work, sdk):
         # Use the system NSExtensionMain, without Reynard's NSXPCDecoder hook.
         shutil.copytree(root / 'browser' / folder, browser / folder,
                         ignore=shutil.ignore_patterns('main.m', 'xcuserdata'))
+    # The checkout's Helper/main.m installs Reynard's NSXPCDecoder hook and is
+    # deliberately excluded above.  The synchronized Xcode group still lists
+    # that source, so provide a clean extension entry point in the isolated
+    # build tree instead of leaving Xcode with a missing build input.
+    (browser / 'Helper' / 'main.m').write_text('''#import <Foundation/Foundation.h>
+
+int main(int argc, char *argv[]) {
+    return NSExtensionMain(argc, argv);
+}
+''')
     for folder in ['Reynard', 'Extensions']:
         (browser / folder).mkdir()
     # Xcode's synchronized groups use inverse membership for Helper.swift.
