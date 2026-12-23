@@ -63,7 +63,7 @@ jobs:
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
         with:
-          xcode-version: ${{ inputs.maam && '26.6' || '27.2' }}
+          xcode-version: '27.2'
 
       - name: Verify account-manager build environment
         if: inputs.maam
