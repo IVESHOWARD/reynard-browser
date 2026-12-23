@@ -31,9 +31,9 @@ permissions:
 jobs:
   gecko:
     name: Compile Gecko
-    # The public ARM64 pool was exhausted; Intel macOS can cross-compile
-    # aarch64-apple-ios and has the same Xcode 26.6 toolchain.
-    runs-on: ${{ inputs.maam && 'macos-26-intel' || 'xcode-27' }}
+    # Firefox 162 requires the iOS 27.2 SDK, available on the public Xcode 27
+    # ARM64 runner. It also matches the architecture used by the Gecko toolchain.
+    runs-on: xcode-27
     timeout-minutes: 360
     defaults:
       run:
