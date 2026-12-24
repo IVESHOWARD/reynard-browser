@@ -31,7 +31,7 @@ jobs:
   # Hosted xcode-27 capacity is occasionally exhausted after the first,
   # multi-hour compile stage.  A runner-dispatch failure must not discard the
   # checkpoint and force the user to restart the whole build manually.
-  resume-retry:
+  resume_retry:
     needs: [engine, resume]
     if: ${{ always() && needs.engine.result == 'success' && needs.resume.result != 'success' && needs.engine.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
@@ -41,9 +41,9 @@ jobs:
       maam: true
       checkpoint: ${{ needs.engine.outputs.checkpoint }}
 
-  resume-retry-2:
-    needs: [engine, resume, resume-retry]
-    if: ${{ always() && needs.engine.result == 'success' && needs.resume.result != 'success' && needs.resume-retry.result != 'success' && needs.engine.outputs.checkpoint != '' }}
+  resume_retry_2:
+    needs: [engine, resume, resume_retry]
+    if: ${{ always() && needs.engine.result == 'success' && needs.resume.result != 'success' && needs.resume_retry.result != 'success' && needs.engine.outputs.checkpoint != '' }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.revision }}
@@ -52,12 +52,12 @@ jobs:
       checkpoint: ${{ needs.engine.outputs.checkpoint }}
 
   finish:
-    needs: [engine, resume, resume-retry, resume-retry-2]
-    if: ${{ always() && needs.engine.result == 'success' && (needs.resume.outputs.checkpoint != '' || needs.resume-retry.outputs.checkpoint != '' || needs.resume-retry-2.outputs.checkpoint != '') }}
+    needs: [engine, resume, resume_retry, resume_retry_2]
+    if: ${{ always() && needs.engine.result == 'success' && (needs.resume.outputs.checkpoint != '' || needs.resume_retry.outputs.checkpoint != '' || needs.resume_retry_2.outputs.checkpoint != '') }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
-      checkpoint: ${{ needs.resume.outputs.checkpoint || needs.resume-retry.outputs.checkpoint || needs.resume-retry-2.outputs.checkpoint }}
+      checkpoint: ${{ needs.resume.outputs.checkpoint || needs.resume_retry.outputs.checkpoint || needs.resume_retry_2.outputs.checkpoint }}
       final: true
