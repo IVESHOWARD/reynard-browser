@@ -143,25 +143,32 @@ jobs:
           } > "$RUNNER_TEMP/gecko-environment"
 
       - name: Download Gecko checkpoint
+        id: restore_checkpoint
         if: ${{ inputs.checkpoint != '' }}
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/gecko-checkpoint
           key: ${{ inputs.checkpoint }}
-          fail-on-cache-miss: true
+          # A checkpoint may be evicted before a re-run gets a hosted runner.
+          # Resume jobs fall back to a clean build; the final stage remains strict.
+          fail-on-cache-miss: ${{ inputs.final }}
 
       - name: Restore Gecko checkpoint
-        if: ${{ inputs.checkpoint != '' }}
+        if: ${{ inputs.checkpoint != '' && steps.restore_checkpoint.outputs.cache-hit == 'true' }}
         run: |
           diff -u "$RUNNER_TEMP/gecko-checkpoint/environment" "$RUNNER_TEMP/gecko-environment"
           find engine/firefox -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
           zstd -dc "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst" | tar -xpf -
           rm -r "$RUNNER_TEMP/gecko-checkpoint"
 
+      - name: Warn about missing Gecko checkpoint
+        if: ${{ inputs.checkpoint != '' && steps.restore_checkpoint.outputs.cache-hit != 'true' }}
+        run: echo "::warning::Gecko checkpoint ${{ inputs.checkpoint }} is unavailable; restarting from a clean checkout."
+
       - name: Compile Gecko
         id: compile
         env:
-          GECKO_RESUME: ${{ inputs.checkpoint != '' }}
+          GECKO_RESUME: ${{ inputs.checkpoint != '' && steps.restore_checkpoint.outputs.cache-hit == 'true' }}
           GECKO_FINAL_STAGE: ${{ inputs.final }}
         run: python3 .github/workflows/scripts/build_gecko.py
 
