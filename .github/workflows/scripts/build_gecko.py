@@ -18,34 +18,57 @@ def build_command():
         command.append("--disable-jemalloc")
     return command
 
+def process_group_has_live_members(process_group_id):
+    result = subprocess.run(
+        ["ps", "-axo", "pgid=,stat="],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) < 2:
+            continue
+        try:
+            member_group_id = int(fields[0])
+        except ValueError:
+            continue
+        # Zombies cannot continue writing the checkpoint source tree. In
+        # particular, macOS can keep a zombie group visible to killpg(..., 0)
+        # after the group is otherwise finished.
+        if member_group_id == process_group_id and fields[1][0] not in {"Z", "X"}:
+            return True
+    return False
+
 def stop(build):
     try:
         os.killpg(build.pid, signal.SIGTERM)
     except ProcessLookupError:
+        build.wait()
         return
 
     deadline = time.monotonic() + SHUTDOWN_GRACE
     while time.monotonic() < deadline:
         build.poll()
-        try:
-            os.killpg(build.pid, 0)
-        except ProcessLookupError:
+        if not process_group_has_live_members(build.pid):
             return
         time.sleep(1)
 
     try:
         os.killpg(build.pid, signal.SIGKILL)
     except ProcessLookupError:
+        build.wait()
         return
 
     deadline = time.monotonic() + KILL_REAP_GRACE
     while time.monotonic() < deadline:
         build.poll()
-        try:
-            os.killpg(build.pid, 0)
-        except ProcessLookupError:
+        if not process_group_has_live_members(build.pid):
             return
         time.sleep(0.25)
+    build.poll()
+    if not process_group_has_live_members(build.pid):
+        return
     sys.exit("Gecko build process group survived SIGKILL; refusing an unsafe checkpoint.")
 
 def main():
