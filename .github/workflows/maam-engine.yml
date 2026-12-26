@@ -5,6 +5,9 @@ on:
       revision:
         required: true
         type: string
+      artifact_scope:
+        required: true
+        type: string
       checkpoint_run_id:
         required: false
         type: string
@@ -33,6 +36,7 @@ jobs:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
+      artifact_scope: ${{ inputs.artifact_scope }}
       checkpoint_run_id: ${{ inputs.checkpoint_run_id }}
       checkpoint_artifact_name: ${{ inputs.checkpoint_artifact_name }}
 
@@ -50,6 +54,7 @@ jobs:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
+      artifact_scope: ${{ inputs.artifact_scope }}
       checkpoint_run_id: ${{ needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
       checkpoint_artifact_name: ${{ needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 
@@ -70,6 +75,7 @@ jobs:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
+      artifact_scope: ${{ inputs.artifact_scope }}
       checkpoint_run_id: ${{ needs.resume.outputs.checkpoint_run_id || needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
       checkpoint_artifact_name: ${{ needs.resume.outputs.checkpoint_artifact_name || needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 
@@ -92,6 +98,7 @@ jobs:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
+      artifact_scope: ${{ inputs.artifact_scope }}
       checkpoint_run_id: ${{ needs.resume_retry.outputs.checkpoint_run_id || needs.resume.outputs.checkpoint_run_id || needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
       checkpoint_artifact_name: ${{ needs.resume_retry.outputs.checkpoint_artifact_name || needs.resume.outputs.checkpoint_artifact_name || needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 

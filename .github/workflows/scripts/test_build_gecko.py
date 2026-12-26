@@ -31,6 +31,9 @@ class FakeBuild:
             raise subprocess.TimeoutExpired("gecko-build", timeout)
         return self.result
 
+    def poll(self):
+        return self.result
+
 
 class GeckoBuildChunkTests(unittest.TestCase):
     def _environment(self, output, *, started="0", final="false", resume="false"):
@@ -74,6 +77,17 @@ class GeckoBuildChunkTests(unittest.TestCase):
         self.assertEqual(MODULE.CHECKPOINT_TIME, 45 * 60)
         self.assertIn("runs-on: xcode-27", text)
 
+    def test_rejected_checkpoint_keeps_or_rebuilds_pinned_source(self):
+        text = Path(__file__).parents[1].joinpath("build-gecko.yml").read_text()
+        self.assertIn(
+            'echo "::warning::Gecko checkpoint environment changed; keeping the clean pinned source checkout."',
+            text,
+        )
+        self.assertIn("reset_required=true", text)
+        self.assertIn("git -C engine/firefox reset --hard", text)
+        self.assertIn("git -C engine/firefox clean -fdx", text)
+        self.assertIn("./tools/development/apply-patches.sh", text)
+
     def test_final_stage_waits_without_using_the_checkpoint_deadline(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "out"
@@ -94,6 +108,36 @@ class GeckoBuildChunkTests(unittest.TestCase):
         process = FakeBuild()
         with patch.object(MODULE.os, "killpg", side_effect=ProcessLookupError):
             self.assertIsNone(MODULE.stop(process))
+
+    def test_signal_permission_failure_does_not_allow_checkpoint(self):
+        process = FakeBuild()
+        with patch.object(MODULE.time, "monotonic", return_value=0), \
+             patch.object(MODULE.os, "killpg", side_effect=[None, PermissionError]), \
+             self.assertRaises(PermissionError):
+            MODULE.stop(process)
+
+    def test_sigkill_is_reaped_before_checkpointing(self):
+        process = FakeBuild()
+        with patch.object(MODULE, "SHUTDOWN_GRACE", 0), \
+             patch.object(MODULE, "KILL_REAP_GRACE", 1), \
+             patch.object(MODULE.time, "monotonic", side_effect=[0, 0, 0, 0]), \
+             patch.object(MODULE.os, "killpg", side_effect=[None, None, ProcessLookupError]) as kill:
+            self.assertIsNone(MODULE.stop(process))
+        self.assertEqual(kill.call_args_list, [
+            unittest.mock.call(process.pid, MODULE.signal.SIGTERM),
+            unittest.mock.call(process.pid, MODULE.signal.SIGKILL),
+            unittest.mock.call(process.pid, 0),
+        ])
+
+    def test_surviving_process_group_refuses_checkpoint(self):
+        process = FakeBuild()
+        with patch.object(MODULE, "SHUTDOWN_GRACE", 0), \
+             patch.object(MODULE, "KILL_REAP_GRACE", 1), \
+             patch.object(MODULE.time, "monotonic", side_effect=[0, 0, 0, 0, 2]), \
+             patch.object(MODULE.time, "sleep"), \
+             patch.object(MODULE.os, "killpg"), \
+             self.assertRaisesRegex(SystemExit, "refusing an unsafe checkpoint"):
+            MODULE.stop(process)
 
 
 if __name__ == "__main__":

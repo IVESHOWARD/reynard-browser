@@ -23,10 +23,11 @@ REPOSITORY = "IVESHOWARD/multi-agent-account-manager"
 WRAPPER = "6cbecf73c56a923c2a90e3a6fe20894adf5018dc"
 SOURCE = "ba68a05db168d36ccd75c1a8ecd3b0aa543e9a6d"
 REF = "ios-gecko-0.1.15"
-DIST = f"maam-gecko-dist-v1-{WRAPPER}-standard"
+SCOPE = hashlib.sha256(REF.encode()).hexdigest()[:16]
+DIST = f"maam-gecko-dist-v2-{WRAPPER}-{SCOPE}-standard"
 METADATA = (
-    "account-manager-gecko-ios-meta-v1-"
-    f"{hashlib.sha256(SOURCE.encode()).hexdigest()[:16]}-{WRAPPER}"
+    "account-manager-gecko-ios-meta-v2-"
+    f"{hashlib.sha256(SOURCE.encode()).hexdigest()[:16]}-{WRAPPER}-{SCOPE}"
 )
 EMPTY = {"kind": "", "run_id": "", "artifact_name": ""}
 
@@ -58,7 +59,7 @@ def artifact(name, run_id=104, timestamp="2026-12-26T05:00:00Z", *, expired=Fals
 
 def checkpoint(run_id=104, timestamp="2026-12-26T05:00:00Z", **kwargs):
     return artifact(
-        f"maam-gecko-checkpoint-v1-{WRAPPER}-standard-{run_id}-1",
+        f"maam-gecko-checkpoint-v2-{WRAPPER}-{SCOPE}-standard-{run_id}-1",
         run_id, timestamp, **kwargs,
     )
 
@@ -100,7 +101,8 @@ class ResumeDiscoveryTests(unittest.TestCase):
         kwargs = dict(
             api_url="https://api.github.test", repository=REPOSITORY,
             ref_name=REF, current_run_id="106", wrapper=WRAPPER,
-            source_ref=SOURCE, token="test-token", opener=api,
+            source_ref=SOURCE, artifact_scope=SCOPE, target_tag=REF,
+            token="test-token", opener=api,
         )
         kwargs.update(overrides)
         return MODULE.discover(**kwargs)
@@ -122,6 +124,29 @@ class ResumeDiscoveryTests(unittest.TestCase):
                     artifact(stage, 103), *extras,
                 ], [run(103), run(105)])
                 self.assertEqual(self.discover(api)["run_id"], "103")
+
+    def test_main_dispatch_can_resume_artifacts_from_the_release_tag_run(self):
+        api = FakeAPI([checkpoint()], [run()])
+        result = self.discover(api, ref_name="main", target_tag=REF)
+        self.assertEqual(result["kind"], "checkpoint")
+
+    def test_main_dispatch_can_resume_its_own_scoped_artifacts(self):
+        api = FakeAPI([checkpoint(branch="main")], [run(head_branch="main")])
+        result = self.discover(api, ref_name="main", target_tag=REF)
+        self.assertEqual(result["kind"], "checkpoint")
+
+    def test_main_dispatch_does_not_mix_release_scopes(self):
+        other_scope = hashlib.sha256(b"ios-gecko-0.1.16").hexdigest()[:16]
+        api = FakeAPI([
+            artifact(DIST.replace(SCOPE, other_scope), branch="main"),
+            artifact(
+                f"maam-gecko-checkpoint-v2-{WRAPPER}-{other_scope}-standard-104-1",
+                branch="main",
+            ),
+            artifact("account-manager-gecko-ios", branch="main"),
+            artifact(METADATA.replace(SCOPE, other_scope), branch="main"),
+        ], [run(head_branch="main")])
+        self.assertEqual(self.discover(api, ref_name="main", target_tag=REF), EMPTY)
 
     def test_ignores_expired_and_unpaired_ipa(self):
         for metadata in ([], [artifact(METADATA, expired=True)],
@@ -150,9 +175,12 @@ class ResumeDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.discover(api)["run_id"], "104")
 
     def test_current_run_other_tag_wrapper_variant_and_unrelated_artifacts_are_excluded(self):
+        other_scope = hashlib.sha256(b"ios-gecko-0.1.16").hexdigest()[:16]
         api = FakeAPI([
             checkpoint(106), checkpoint(branch="other-tag"),
             artifact(DIST.replace(WRAPPER, "a" * 40)), artifact(DIST.replace("standard", "nojemalloc")),
+            artifact(f"maam-gecko-dist-v2-{WRAPPER}-{other_scope}-standard"),
+            artifact(f"maam-gecko-checkpoint-v2-{WRAPPER}-{other_scope}-standard-104-1"),
             artifact("other-artifact"), artifact("maam-gecko-dist"),
         ])
         self.assertEqual(self.discover(api), EMPTY)
@@ -193,6 +221,8 @@ class ResumeDiscoveryTests(unittest.TestCase):
 
     def test_rejects_mutable_source_invalid_wrapper_repository_and_missing_token(self):
         for overrides in ({"source_ref": "refs/tags/" + REF}, {"wrapper": "main"},
+                          {"artifact_scope": "short"},
+                          {"target_tag": "other-release"},
                           {"repository": "owner/repo/extra"}, {"token": ""}):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 self.discover(FakeAPI(), **overrides)
@@ -204,7 +234,9 @@ class ResumeDiscoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "github-output"
             env = {
-                "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF_NAME": REF,
+                "GITHUB_REPOSITORY": REPOSITORY, "RUN_REF_NAME": REF,
+                "ARTIFACT_SCOPE": SCOPE,
+                "TARGET_TAG": REF,
                 "GITHUB_RUN_ID": "106", "WRAPPER": WRAPPER, "SOURCE_REF": SOURCE,
                 "GH_TOKEN": "test-token", "GITHUB_OUTPUT": str(output),
             }
@@ -220,7 +252,9 @@ class ResumeDiscoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "github-output"
             env = {
-                "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF_NAME": REF,
+                "GITHUB_REPOSITORY": REPOSITORY, "RUN_REF_NAME": REF,
+                "ARTIFACT_SCOPE": SCOPE,
+                "TARGET_TAG": REF,
                 "GITHUB_RUN_ID": "106", "WRAPPER": WRAPPER, "SOURCE_REF": SOURCE,
                 "GH_TOKEN": "test-token", "GITHUB_OUTPUT": str(output),
             }

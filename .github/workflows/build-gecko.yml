@@ -10,6 +10,10 @@ on:
         description: Build the pinned standard account-manager engine only
         default: false
         type: boolean
+      artifact_scope:
+        description: Stable scope hash for cross-run MAAM artifact reuse
+        default: ''
+        type: string
       variant:
         required: true
         type: string
@@ -68,6 +72,7 @@ jobs:
       SCCACHE_GHA_VERSION: ${{ inputs.variant }}
       SCCACHE_IDLE_TIMEOUT: "0"
       GECKO_VARIANT: ${{ inputs.variant }}
+      GECKO_ARTIFACT_SCOPE: ${{ inputs.artifact_scope }}
       CC: clang
       CXX: clang++
       MOZ_NOSPAM: "1"
@@ -95,6 +100,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$PIN"
           test "$GECKO_VARIANT" = standard
+          [[ $GECKO_ARTIFACT_SCOPE =~ ^[a-f0-9]{16}$ ]]
           uname -m
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
@@ -197,20 +203,33 @@ jobs:
         if: ${{ steps.restore_checkpoint.outputs.cache-hit == 'true' || steps.download_checkpoint.outcome == 'success' }}
         run: |
           restored=false
+          reset_required=false
           if diff -u "$RUNNER_TEMP/gecko-checkpoint/environment" "$RUNNER_TEMP/gecko-environment"; then
             find engine/firefox -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
             if zstd -dc "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst" | tar -xpf -; then
               restored=true
+            else
+              reset_required=true
             fi
+          else
+            echo "::warning::Gecko checkpoint environment changed; keeping the clean pinned source checkout."
           fi
           if [ "$restored" != true ]; then
-            echo "::warning::Gecko checkpoint is incompatible or corrupt; restarting from a clean checkout."
-            find engine/firefox -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+            echo "::warning::Gecko checkpoint was not restored; continuing from a clean pinned source checkout."
           fi
           echo "restored=$restored" >> "$GITHUB_OUTPUT"
+          echo "reset_required=$reset_required" >> "$GITHUB_OUTPUT"
 
       - name: Clean downloaded checkpoint directory
         run: rm -rf "$RUNNER_TEMP/gecko-checkpoint"
+
+      - name: Reset Gecko source after a corrupt checkpoint
+        if: ${{ steps.restore.outputs.reset_required == 'true' }}
+        run: |
+          firefox_pin=$(git -C engine/firefox rev-parse HEAD)
+          git -C engine/firefox reset --hard "$firefox_pin"
+          git -C engine/firefox clean -fdx
+          ./tools/development/apply-patches.sh
 
       - name: Warn about missing Gecko checkpoint
         if: ${{ (inputs.checkpoint != '' || inputs.checkpoint_artifact_name != '') && steps.restore.outputs.restored != 'true' }}
@@ -234,7 +253,7 @@ jobs:
             | zstd -3 -T0 -o "$RUNNER_TEMP/gecko-checkpoint/firefox.tar.zst"
           echo "key=gecko-checkpoint-$GITHUB_RUN_ID-$GECKO_VARIANT-$JOB_STARTED" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.maam }}" = "true" ]; then
-            echo "artifact_name=maam-gecko-checkpoint-v1-${{ inputs.checkout_ref }}-$GECKO_VARIANT-$GITHUB_RUN_ID-$JOB_STARTED" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=maam-gecko-checkpoint-v2-${{ inputs.checkout_ref }}-$GECKO_ARTIFACT_SCOPE-$GECKO_VARIANT-$GITHUB_RUN_ID-$JOB_STARTED" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload portable Gecko checkpoint
@@ -268,7 +287,7 @@ jobs:
             engine/firefox/LICENSE \
             engine/firefox/toolkit/mozapps/extensions/default-theme
           if [ "${{ inputs.maam }}" = "true" ]; then
-            echo "artifact_name=maam-gecko-dist-v1-${{ inputs.checkout_ref }}-${{ inputs.variant }}" >> "$GITHUB_OUTPUT"
+            echo "artifact_name=maam-gecko-dist-v2-${{ inputs.checkout_ref }}-${{ inputs.artifact_scope }}-${{ inputs.variant }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Transfer compiled Gecko to account-manager SDK job

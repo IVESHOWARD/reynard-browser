@@ -29,7 +29,7 @@ def stop(build):
         build.poll()
         try:
             os.killpg(build.pid, 0)
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
             return
         time.sleep(1)
 

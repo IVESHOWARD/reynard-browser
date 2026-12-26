@@ -42,13 +42,14 @@ def _timestamp(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _artifact_kind(name: str, wrapper: str) -> str | None:
+def _artifact_kind(name: str, wrapper: str, artifact_scope: str) -> str | None:
     checkpoint = re.compile(
-        rf"^maam-gecko-checkpoint-v1-{re.escape(wrapper)}-{VARIANT}-[0-9]+-[0-9]+$"
+        rf"^maam-gecko-checkpoint-v2-{re.escape(wrapper)}-"
+        rf"{re.escape(artifact_scope)}-{VARIANT}-[0-9]+-[0-9]+$"
     )
     if checkpoint.fullmatch(name):
         return "checkpoint"
-    if name == f"maam-gecko-dist-v1-{wrapper}-{VARIANT}":
+    if name == f"maam-gecko-dist-v2-{wrapper}-{artifact_scope}-{VARIANT}":
         return "dist"
     if name == "account-manager-gecko-ios":
         return "ipa"
@@ -78,6 +79,8 @@ def discover(
     current_run_id: str,
     wrapper: str,
     source_ref: str,
+    artifact_scope: str,
+    target_tag: str,
     token: str,
     opener=urlopen,
 ):
@@ -91,17 +94,24 @@ def discover(
         raise ValueError("WRAPPER must be a full lowercase commit SHA")
     if not re.fullmatch(r"[a-f0-9]{40}", source_ref):
         raise ValueError("SOURCE_REF must be the resolved full lowercase source commit SHA")
+    if not re.fullmatch(r"[a-f0-9]{16}", artifact_scope):
+        raise ValueError("ARTIFACT_SCOPE must be a 16-character lowercase SHA-256 prefix")
+    if target_tag and not re.fullmatch(r"ios-gecko-[A-Za-z0-9._-]+", target_tag):
+        raise ValueError("TARGET_TAG must use the ios-gecko-* namespace")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("GITHUB_REPOSITORY must be owner/repository")
     if not token:
         raise ValueError("GH_TOKEN is required to inspect previous workflow artifacts")
 
     metadata_name = (
-        "account-manager-gecko-ios-meta-v1-"
-        f"{hashlib.sha256(source_ref.encode('utf-8')).hexdigest()[:16]}-{wrapper}"
+        "account-manager-gecko-ios-meta-v2-"
+        f"{hashlib.sha256(source_ref.encode('utf-8')).hexdigest()[:16]}-{wrapper}-{artifact_scope}"
     )
     metadata_runs = set()
     candidates = []
+    allowed_run_refs = {ref_name}
+    if target_tag:
+        allowed_run_refs.add(target_tag)
     for artifact in _artifacts(api_url, repository, token, opener):
         if artifact.get("expired"):
             continue
@@ -109,13 +119,13 @@ def discover(
         run_id = str(run.get("id", ""))
         if not run_id.isdecimal() or run_id == str(current_run_id):
             continue
-        if run.get("head_branch") != ref_name:
+        if run.get("head_branch") not in allowed_run_refs:
             continue
         name = artifact.get("name", "")
         if name == metadata_name:
             metadata_runs.add(run_id)
             continue
-        kind = _artifact_kind(name, wrapper)
+        kind = _artifact_kind(name, wrapper, artifact_scope)
         if kind is not None:
             candidates.append((
                 PRIORITY[kind],
@@ -140,7 +150,7 @@ def discover(
             run = runs[run_id]
             if (
                 run.get("workflow_id") == workflow["id"]
-                and run.get("head_branch") == ref_name
+                and run.get("head_branch") in allowed_run_refs
                 and run.get("status") == "completed"
                 and run.get("event") in ("workflow_dispatch", "push")
             ):
@@ -167,10 +177,12 @@ def main() -> None:
         selection = discover(
             api_url=os.environ.get("GITHUB_API_URL", "https://api.github.com"),
             repository=os.environ["GITHUB_REPOSITORY"],
-            ref_name=os.environ["GITHUB_REF_NAME"],
+            ref_name=os.environ["RUN_REF_NAME"],
             current_run_id=os.environ["GITHUB_RUN_ID"],
             wrapper=os.environ["WRAPPER"],
             source_ref=os.environ["SOURCE_REF"],
+            artifact_scope=os.environ["ARTIFACT_SCOPE"],
+            target_tag=os.environ.get("TARGET_TAG", ""),
             token=os.environ["GH_TOKEN"],
         )
     except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as exc:
