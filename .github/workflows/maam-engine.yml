@@ -5,8 +5,24 @@ on:
       revision:
         required: true
         type: string
+      checkpoint_run_id:
+        required: false
+        type: string
+        default: ''
+      checkpoint_artifact_name:
+        required: false
+        type: string
+        default: ''
+    outputs:
+      complete:
+        value: ${{ jobs.collect.outputs.complete }}
+      dist_run_id:
+        value: ${{ jobs.collect.outputs.dist_run_id }}
+      dist_artifact_name:
+        value: ${{ jobs.collect.outputs.dist_artifact_name }}
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -17,47 +33,80 @@ jobs:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
+      checkpoint_run_id: ${{ inputs.checkpoint_run_id }}
+      checkpoint_artifact_name: ${{ inputs.checkpoint_artifact_name }}
 
   resume:
     needs: engine
-    if: needs.engine.outputs.checkpoint != ''
+    if: >-
+      ${{
+        always() &&
+        needs.engine.outputs.complete != 'true' &&
+        (needs.engine.outputs.checkpoint_artifact_name != '' ||
+         (needs.engine.result == 'cancelled' && inputs.checkpoint_artifact_name != ''))
+      }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
-      checkpoint: ${{ needs.engine.outputs.checkpoint }}
+      checkpoint_run_id: ${{ needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
+      checkpoint_artifact_name: ${{ needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 
-  # Hosted xcode-27 capacity is occasionally exhausted after the first,
-  # multi-hour compile stage.  A runner-dispatch failure must not discard the
-  # checkpoint and force the user to restart the whole build manually.
   resume_retry:
     needs: [engine, resume]
-    if: ${{ always() && needs.engine.result == 'success' && needs.resume.result != 'success' && needs.engine.outputs.checkpoint != '' }}
+    if: >-
+      ${{
+        always() &&
+        needs.engine.outputs.complete != 'true' &&
+        needs.resume.outputs.complete != 'true' &&
+        (needs.resume.result == 'cancelled' || needs.resume.outputs.checkpoint_artifact_name != '') &&
+        (needs.resume.outputs.checkpoint_artifact_name != '' ||
+         needs.engine.outputs.checkpoint_artifact_name != '' ||
+         inputs.checkpoint_artifact_name != '')
+      }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
-      checkpoint: ${{ needs.engine.outputs.checkpoint }}
+      checkpoint_run_id: ${{ needs.resume.outputs.checkpoint_run_id || needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
+      checkpoint_artifact_name: ${{ needs.resume.outputs.checkpoint_artifact_name || needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 
   resume_retry_2:
     needs: [engine, resume, resume_retry]
-    if: ${{ always() && needs.engine.result == 'success' && needs.resume.result != 'success' && needs.resume_retry.result != 'success' && needs.engine.outputs.checkpoint != '' }}
+    if: >-
+      ${{
+        always() &&
+        needs.engine.outputs.complete != 'true' &&
+        needs.resume.outputs.complete != 'true' &&
+        needs.resume_retry.outputs.complete != 'true' &&
+        (needs.resume_retry.result == 'cancelled' || needs.resume_retry.outputs.checkpoint_artifact_name != '') &&
+        (needs.resume_retry.outputs.checkpoint_artifact_name != '' ||
+         needs.resume.outputs.checkpoint_artifact_name != '' ||
+         needs.engine.outputs.checkpoint_artifact_name != '' ||
+         inputs.checkpoint_artifact_name != '')
+      }}
     uses: ./.github/workflows/build-gecko.yml
     with:
       checkout_ref: ${{ inputs.revision }}
       variant: standard
       maam: true
-      checkpoint: ${{ needs.engine.outputs.checkpoint }}
+      checkpoint_run_id: ${{ needs.resume_retry.outputs.checkpoint_run_id || needs.resume.outputs.checkpoint_run_id || needs.engine.outputs.checkpoint_run_id || inputs.checkpoint_run_id }}
+      checkpoint_artifact_name: ${{ needs.resume_retry.outputs.checkpoint_artifact_name || needs.resume.outputs.checkpoint_artifact_name || needs.engine.outputs.checkpoint_artifact_name || inputs.checkpoint_artifact_name }}
 
-  finish:
+  collect:
+    name: Confirm Gecko artifact completion
+    runs-on: ubuntu-latest
     needs: [engine, resume, resume_retry, resume_retry_2]
-    if: ${{ always() && needs.engine.result == 'success' && (needs.resume.outputs.checkpoint != '' || needs.resume_retry.outputs.checkpoint != '' || needs.resume_retry_2.outputs.checkpoint != '') }}
-    uses: ./.github/workflows/build-gecko.yml
-    with:
-      checkout_ref: ${{ inputs.revision }}
-      variant: standard
-      maam: true
-      checkpoint: ${{ needs.resume.outputs.checkpoint || needs.resume_retry.outputs.checkpoint || needs.resume_retry_2.outputs.checkpoint }}
-      final: true
+    if: always()
+    outputs:
+      complete: ${{ (needs.resume_retry_2.result == 'success' && needs.resume_retry_2.outputs.complete == 'true') || (needs.resume_retry.result == 'success' && needs.resume_retry.outputs.complete == 'true') || (needs.resume.result == 'success' && needs.resume.outputs.complete == 'true') || (needs.engine.result == 'success' && needs.engine.outputs.complete == 'true') }}
+      dist_run_id: ${{ needs.resume_retry_2.outputs.dist_run_id || needs.resume_retry.outputs.dist_run_id || needs.resume.outputs.dist_run_id || needs.engine.outputs.dist_run_id }}
+      dist_artifact_name: ${{ needs.resume_retry_2.outputs.dist_artifact_name || needs.resume_retry.outputs.dist_artifact_name || needs.resume.outputs.dist_artifact_name || needs.engine.outputs.dist_artifact_name }}
+    steps:
+      - name: Fail clearly if only a checkpoint was produced
+        if: ${{ !((needs.resume_retry_2.result == 'success' && needs.resume_retry_2.outputs.complete == 'true') || (needs.resume_retry.result == 'success' && needs.resume_retry.outputs.complete == 'true') || (needs.resume.result == 'success' && needs.resume.outputs.complete == 'true') || (needs.engine.result == 'success' && needs.engine.outputs.complete == 'true')) }}
+        run: |
+          echo '::error::Gecko compilation is still incomplete. The latest available checkpoint was preserved for the next workflow run.'
+          exit 1
