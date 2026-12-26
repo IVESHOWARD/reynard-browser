@@ -106,38 +106,86 @@ class GeckoBuildChunkTests(unittest.TestCase):
 
     def test_process_exit_race_does_not_block_checkpointing(self):
         process = FakeBuild()
-        with patch.object(MODULE.os, "killpg", side_effect=ProcessLookupError):
+        with patch.object(MODULE.os, "killpg", side_effect=ProcessLookupError), \
+             patch.object(process, "wait", return_value=0) as wait:
             self.assertIsNone(MODULE.stop(process))
+        wait.assert_called_once_with()
 
-    def test_signal_permission_failure_does_not_allow_checkpoint(self):
+    def test_checkpoint_waits_for_live_process_group_members_after_term(self):
         process = FakeBuild()
-        with patch.object(MODULE.time, "monotonic", return_value=0), \
-             patch.object(MODULE.os, "killpg", side_effect=[None, PermissionError]), \
-             self.assertRaises(PermissionError):
+        with patch.object(MODULE, "SHUTDOWN_GRACE", 2), \
+             patch.object(MODULE.time, "monotonic", side_effect=[0, 0, 1]), \
+             patch.object(MODULE.time, "sleep"), \
+             patch.object(MODULE.os, "killpg") as kill, \
+             patch.object(MODULE, "process_group_has_live_members", side_effect=[True, False]) as alive:
             MODULE.stop(process)
+        kill.assert_called_once_with(process.pid, MODULE.signal.SIGTERM)
+        self.assertEqual(alive.call_count, 2)
+
+    def test_group_probe_failure_does_not_allow_checkpoint(self):
+        process = FakeBuild()
+        probe_error = subprocess.CalledProcessError(1, ["ps"])
+        with patch.object(MODULE, "SHUTDOWN_GRACE", 2), \
+             patch.object(MODULE.time, "monotonic", side_effect=[0, 0]), \
+             patch.object(MODULE.time, "sleep"), \
+             patch.object(MODULE.os, "killpg"), \
+             patch.object(MODULE, "process_group_has_live_members", side_effect=probe_error), \
+             self.assertRaises(subprocess.CalledProcessError):
+            MODULE.stop(process)
+
+    def test_permission_denied_while_stopping_does_not_emit_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "out"
+            process = FakeBuild(timeout=True)
+            with patch.dict(os.environ, self._environment(output, started="0"), clear=True), \
+                 patch.object(MODULE.subprocess, "Popen", return_value=process), \
+                 patch.object(MODULE.time, "time", return_value=18_899), \
+                 patch.object(MODULE.os, "killpg", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    MODULE.main()
+            self.assertFalse(output.exists())
 
     def test_sigkill_is_reaped_before_checkpointing(self):
         process = FakeBuild()
         with patch.object(MODULE, "SHUTDOWN_GRACE", 0), \
              patch.object(MODULE, "KILL_REAP_GRACE", 1), \
-             patch.object(MODULE.time, "monotonic", side_effect=[0, 0, 0, 0]), \
-             patch.object(MODULE.os, "killpg", side_effect=[None, None, ProcessLookupError]) as kill:
+             patch.object(MODULE.time, "monotonic", return_value=0), \
+             patch.object(MODULE.os, "killpg", side_effect=[None, None]) as kill, \
+             patch.object(MODULE, "process_group_has_live_members", side_effect=[True, False]):
             self.assertIsNone(MODULE.stop(process))
         self.assertEqual(kill.call_args_list, [
             unittest.mock.call(process.pid, MODULE.signal.SIGTERM),
             unittest.mock.call(process.pid, MODULE.signal.SIGKILL),
-            unittest.mock.call(process.pid, 0),
         ])
 
     def test_surviving_process_group_refuses_checkpoint(self):
         process = FakeBuild()
         with patch.object(MODULE, "SHUTDOWN_GRACE", 0), \
-             patch.object(MODULE, "KILL_REAP_GRACE", 1), \
-             patch.object(MODULE.time, "monotonic", side_effect=[0, 0, 0, 0, 2]), \
+             patch.object(MODULE, "KILL_REAP_GRACE", 0), \
+             patch.object(MODULE.time, "monotonic", return_value=0), \
              patch.object(MODULE.time, "sleep"), \
              patch.object(MODULE.os, "killpg"), \
+             patch.object(MODULE, "process_group_has_live_members", return_value=True), \
              self.assertRaisesRegex(SystemExit, "refusing an unsafe checkpoint"):
             MODULE.stop(process)
+
+    def test_process_group_probe_ignores_zombies_only(self):
+        result = subprocess.CompletedProcess(
+            ["ps"], 0, stdout="  4242 Z+\n  4242 X\n  4243 S\n"
+        )
+        with patch.object(MODULE.subprocess, "run", return_value=result) as run:
+            self.assertFalse(MODULE.process_group_has_live_members(4242))
+        run.assert_called_once_with(
+            ["ps", "-axo", "pgid=,stat="],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_process_group_probe_detects_running_members(self):
+        result = subprocess.CompletedProcess(["ps"], 0, stdout="  4242 S+\n  4243 Z\n")
+        with patch.object(MODULE.subprocess, "run", return_value=result):
+            self.assertTrue(MODULE.process_group_has_live_members(4242))
 
 
 if __name__ == "__main__":
